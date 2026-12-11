@@ -1,4 +1,4 @@
-name: Build One UI Game Booster APK
+name: Build Zero-Service Game Booster APK
 
 on:
   push:
@@ -22,14 +22,12 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Auto-Unzip and Prepare
+      - name: Unzip Uploaded Zip and Locate Project
         run: |
-          if ls *.zip 1> /dev/null 2>&1; then
-            unzip -o "*.zip" -d unzipped_project
-          fi
-          SETTINGS_FILE=$(find . -maxdepth 4 -name "settings.gradle" | head -n 1)
+          find . -maxdepth 3 -name "*.zip" -exec unzip -o {} -d unzipped_project \;
+          SETTINGS_FILE=$(find . -maxdepth 5 -name "settings.gradle" | head -n 1)
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "settings.gradle not found!"
+            echo "ERROR: settings.gradle not found inside zip!"
             exit 1
           fi
           PROJECT_DIR=$(dirname "$SETTINGS_FILE")
@@ -44,6 +42,6 @@ jobs:
       - name: Upload GameBooster APK
         uses: actions/upload-artifact@v4
         with:
-          name: OneUI-GameBooster-Working-APK
+          name: OneUI-GameBooster-CustomIcon-APK
           path: "**/app/build/outputs/apk/debug/app-debug.apk"
           if-no-files-found: error
