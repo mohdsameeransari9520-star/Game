@@ -1,14 +1,16 @@
-name: Build Zero-Service Game Booster APK
+name: Build Mummy AI Camera APK
 
 on:
   push:
+    branches: [ "main", "master" ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout Code
+      - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -20,28 +22,15 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.5'
+          gradle-version: '8.7'
 
-      - name: Unzip Uploaded Zip and Locate Project
-        run: |
-          find . -maxdepth 3 -name "*.zip" -exec unzip -o {} -d unzipped_project \;
-          SETTINGS_FILE=$(find . -maxdepth 5 -name "settings.gradle" | head -n 1)
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: settings.gradle not found inside zip!"
-            exit 1
-          fi
-          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
-          printf "org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n" > "$PROJECT_DIR/gradle.properties"
+      - name: Build Native Debug APK
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: gradle assembleDebug --no-daemon
 
-      - name: Build Debug APK
-        run: |
-          cd "$PROJECT_DIR"
-          gradle assembleDebug --stacktrace
-
-      - name: Upload GameBooster APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OneUI-GameBooster-CustomIcon-APK
-          path: "**/app/build/outputs/apk/debug/app-debug.apk"
-          if-no-files-found: error
+          name: Mummy-AI-Camera-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
