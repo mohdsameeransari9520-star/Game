@@ -67,8 +67,17 @@ jobs:
             rm -rf "$MISPLACED_RES"
           fi
 
-          # Fix 3: Ensure valid Android XML schema URI in Manifest and Layout
-          find "$ANDROID_DIR" -name "*.xml" -exec sed -i 's|http://android.com|http://android.com|g' {} +
+          # Fix 3: Repair broken xmlns:android namespace in Manifest and Layout XMLs
+          python3 -c '
+          import glob, re
+          correct = "xmlns:android=\"http://android.com\""
+          for path in glob.glob("'"$ANDROID_DIR"'/**/*.xml", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  txt = f.read()
+              txt = re.sub(r"xmlns:android=\"[^\"]*\"", correct, txt)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(txt)
+          '
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
