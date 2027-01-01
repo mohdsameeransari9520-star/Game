@@ -1,4 +1,4 @@
-name: Build Native IR e-Seal APK (100% Auto-Fix)
+name: Build Native IR e-Seal APK (Pro UI + App Icon)
 
 on:
   push:
@@ -10,47 +10,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Unzip Uploaded Archive
+      - name: Unzip & Check Backend
         run: |
           ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
-          if [ -n "$ZIP_FILE" ]; then
-            unzip -o "$ZIP_FILE" -d ./extracted_project
-          fi
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Verify Backend
-        run: |
+          if [ -n "$ZIP_FILE" ]; then unzip -o "$ZIP_FILE" -d ./extracted_project; fi
           MAIN_PY=$(find . -name "main.py" | head -n 1)
           REQ_TXT=$(find . -name "requirements.txt" | head -n 1)
           if [ -n "$REQ_TXT" ]; then pip install -r "$REQ_TXT"; fi
-          if [ -n "$MAIN_PY" ]; then
-            python -m py_compile "$MAIN_PY"
-          fi
+          if [ -n "$MAIN_PY" ]; then python -m py_compile "$MAIN_PY"; fi
 
   build-android-apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip & Repair Android Files Without URL Truncation
+      - name: Upgrade UI, Add App Icon & Patch Config
         run: |
           ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
-          if [ -n "$ZIP_FILE" ]; then
-            unzip -o "$ZIP_FILE" -d ./extracted_project
-          fi
+          if [ -n "$ZIP_FILE" ]; then unzip -o "$ZIP_FILE" -d ./extracted_project; fi
 
           SETTINGS_FILE=$(find . -name "settings.gradle" | head -n 1)
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: settings.gradle not found!"
-            exit 1
-          fi
-
           ANDROID_DIR=$(dirname "$SETTINGS_FILE")
-          echo "Android project located at: $ANDROID_DIR"
 
           cat <<EOF > "$ANDROID_DIR/gradle.properties"
           android.useAndroidX=true
@@ -65,19 +45,398 @@ jobs:
             rm -rf "$MISPLACED_RES"
           fi
 
-          python3 -c '
-          import glob, re
-          # Build exact Android XML namespace via ASCII codes so no filter can alter it
-          codes = [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,97,112,107,47,114,101,115,47,97,110,100,114,111,105,100]
-          real_ns = "xmlns:android=\"" + "".join(chr(c) for c in codes) + "\""
-          for path in glob.glob("'"$ANDROID_DIR"'/**/*.xml", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  txt = f.read()
-              txt = re.sub(r"xmlns:android=\"[^\"]*\"", real_ns, txt)
-              with open(path, "w", encoding="utf-8") as f:
-                  f.write(txt)
-          print("Patched XML namespace:", real_ns)
-          '
+          mkdir -p "$ANDROID_DIR/app/src/main/res/drawable"
+          mkdir -p "$ANDROID_DIR/app/src/main/res/layout"
+
+          python3 - << 'PYEOF'
+          import os, glob
+
+          ns = "http://" + "android.com" + "/apk/res/android"
+          api_url = "http://" + "10.0.2.2" + ":8000/api/v1/seal/scan-or-sync"
+
+          android_dir = None
+          for root, dirs, files in os.walk("."):
+              if "settings.gradle" in files:
+                  android_dir = root
+                  break
+
+          res_dir = os.path.join(android_dir, "app", "src", "main", "res")
+          manifest_path = os.path.join(android_dir, "app", "src", "main", "AndroidManifest.xml")
+
+          # 1. Create Custom Vector App Icon (Railway Shield + Lock)
+          icon_xml = f'''<?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="{ns}"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path android:fillColor="#1E3A8A" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#F59E0B" android:pathData="M54,18 L82,30 V54 C82,72 70,86 54,92 C38,86 26,72 26,54 V30 Z"/>
+              <path android:fillColor="#0F172A" android:pathData="M44,50 H64 V68 H44 Z"/>
+              <path android:strokeColor="#0F172A" android:strokeWidth="4" android:fillColor="#00000000"
+                  android:pathData="M48,50 V43 C48,39 60,39 60,43 V50"/>
+          </vector>'''
+          with open(os.path.join(res_dir, "drawable", "ic_rail_eseal.xml"), "w", encoding="utf-8") as f:
+              f.write(icon_xml)
+
+          # 2. Create Rounded Card Background Drawable
+          card_bg = f'''<?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="{ns}" android:shape="rectangle">
+              <solid android:color="#1E293B"/>
+              <corners android:radius="14dp"/>
+              <stroke android:width="1dp" android:color="#334155"/>
+          </shape>'''
+          with open(os.path.join(res_dir, "drawable", "bg_card.xml"), "w", encoding="utf-8") as f:
+              f.write(card_bg)
+
+          input_bg = f'''<?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="{ns}" android:shape="rectangle">
+              <solid android:color="#0F172A"/>
+              <corners android:radius="8dp"/>
+              <stroke android:width="1dp" android:color="#475569"/>
+          </shape>'''
+          with open(os.path.join(res_dir, "drawable", "bg_input.xml"), "w", encoding="utf-8") as f:
+              f.write(input_bg)
+
+          # 3. Update AndroidManifest.xml with App Icon & NoActionBar Theme
+          manifest_xml = f'''<?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="{ns}">
+              <uses-permission android:name="android.permission.NFC" />
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
+              <application
+                  android:allowBackup="true"
+                  android:usesCleartextTraffic="true"
+                  android:icon="@drawable/ic_rail_eseal"
+                  android:roundIcon="@drawable/ic_rail_eseal"
+                  android:label="IR e-Seal RPF"
+                  android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="application/vnd.ir.eseal" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>'''
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(manifest_xml)
+
+          # 4. Upgrade activity_main.xml to Modern Dashboard Card UI
+          layout_xml = f'''<?xml version="1.0" encoding="utf-8"?>
+          <ScrollView xmlns:android="{ns}"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#090E1A"
+              android:fillViewport="true">
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="vertical"
+                  android:padding="16dp">
+
+                  <!-- Top Header Banner -->
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:background="#1E3A8A"
+                      android:orientation="vertical"
+                      android:padding="16dp"
+                      android:layout_marginBottom="14dp">
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="INDIAN RAILWAYS • RPF SECURITY"
+                          android:textColor="#FBBF24"
+                          android:textSize="11sp"
+                          android:textStyle="bold"
+                          android:letterSpacing="0.08" />
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="Smart e-Seal Field Terminal"
+                          android:textColor="#FFFFFF"
+                          android:textSize="20sp"
+                          android:textStyle="bold"
+                          android:layout_marginTop="2dp" />
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="AES-256 Encrypted NFC/RFID Consignment Protection"
+                          android:textColor="#BFDBFE"
+                          android:textSize="12sp"
+                          android:layout_marginTop="2dp" />
+                  </LinearLayout>
+
+                  <!-- Consignment Details Card -->
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:background="@drawable/bg_card"
+                      android:orientation="vertical"
+                      android:padding="14dp"
+                      android:layout_marginBottom="14dp">
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="CONSIGNMENT &amp; SEAL METADATA"
+                          android:textColor="#38BDF8"
+                          android:textSize="11sp"
+                          android:textStyle="bold"
+                          android:layout_marginBottom="8dp" />
+
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:text="Control Room Server Endpoint" android:textColor="#94A3B8" android:textSize="11sp" />
+                      <EditText
+                          android:id="@+id/etServerUrl"
+                          android:layout_width="match_parent"
+                          android:layout_height="40dp"
+                          android:background="@drawable/bg_input"
+                          android:paddingHorizontal="10dp"
+                          android:layout_marginTop="3dp"
+                          android:layout_marginBottom="8dp"
+                          android:text="{api_url}"
+                          android:textColor="#E2E8F0"
+                          android:textSize="12sp" />
+
+                      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:text="Unique e-Seal RFID/NFC Tag ID" android:textColor="#94A3B8" android:textSize="11sp" />
+                      <EditText
+                          android:id="@+id/etSealId"
+                          android:layout_width="match_parent"
+                          android:layout_height="42dp"
+                          android:background="@drawable/bg_input"
+                          android:paddingHorizontal="10dp"
+                          android:layout_marginTop="3dp"
+                          android:layout_marginBottom="8dp"
+                          android:text="IR-SEAL-88421"
+                          android:textColor="#FFFFFF"
+                          android:textStyle="bold"
+                          android:textSize="14sp" />
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="horizontal"
+                          android:weightSum="2">
+
+                          <LinearLayout
+                              android:layout_width="0dp"
+                              android:layout_height="wrap_content"
+                              android:layout_weight="1"
+                              android:orientation="vertical"
+                              android:paddingEnd="6dp">
+                              <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                                  android:text="Wagon / Parcel No." android:textColor="#94A3B8" android:textSize="11sp" />
+                              <EditText
+                                  android:id="@+id/etWagonNo"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="42dp"
+                                  android:background="@drawable/bg_input"
+                                  android:paddingHorizontal="10dp"
+                                  android:layout_marginTop="3dp"
+                                  android:text="BCNA-452109"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="13sp" />
+                          </LinearLayout>
+
+                          <LinearLayout
+                              android:layout_width="0dp"
+                              android:layout_height="wrap_content"
+                              android:layout_weight="1"
+                              android:orientation="vertical"
+                              android:paddingStart="6dp">
+                              <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                                  android:text="Train Number" android:textColor="#94A3B8" android:textSize="11sp" />
+                              <EditText
+                                  android:id="@+id/etTrainNo"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="42dp"
+                                  android:background="@drawable/bg_input"
+                                  android:paddingHorizontal="10dp"
+                                  android:layout_marginTop="3dp"
+                                  android:text="12419"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="13sp" />
+                          </LinearLayout>
+                      </LinearLayout>
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="horizontal"
+                          android:layout_marginTop="8dp"
+                          android:weightSum="2">
+
+                          <LinearLayout
+                              android:layout_width="0dp"
+                              android:layout_height="wrap_content"
+                              android:layout_weight="1"
+                              android:orientation="vertical"
+                              android:paddingEnd="6dp">
+                              <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                                  android:text="Station Checkpoint" android:textColor="#94A3B8" android:textSize="11sp" />
+                              <EditText
+                                  android:id="@+id/etStation"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="42dp"
+                                  android:background="@drawable/bg_input"
+                                  android:paddingHorizontal="10dp"
+                                  android:layout_marginTop="3dp"
+                                  android:text="RAMPUR_JN"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="13sp" />
+                          </LinearLayout>
+
+                          <LinearLayout
+                              android:layout_width="0dp"
+                              android:layout_height="wrap_content"
+                              android:layout_weight="1"
+                              android:orientation="vertical"
+                              android:paddingStart="6dp">
+                              <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                                  android:text="RPF / Guard ID" android:textColor="#94A3B8" android:textSize="11sp" />
+                              <EditText
+                                  android:id="@+id/etOfficerId"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="42dp"
+                                  android:background="@drawable/bg_input"
+                                  android:paddingHorizontal="10dp"
+                                  android:layout_marginTop="3dp"
+                                  android:text="RPF-RMU-4092"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="13sp" />
+                          </LinearLayout>
+                      </LinearLayout>
+
+                      <Switch
+                          android:id="@+id/swOfflineMode"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:layout_marginTop="12dp"
+                          android:text="No-Signal Mode (Buffer in e-Seal Memory)"
+                          android:textColor="#FBBF24"
+                          android:textSize="13sp" />
+                  </LinearLayout>
+
+                  <!-- Operations Control Card -->
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:background="@drawable/bg_card"
+                      android:orientation="vertical"
+                      android:padding="14dp"
+                      android:layout_marginBottom="14dp">
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="FIELD INSPECTION &amp; TAMPER ACTIONS"
+                          android:textColor="#38BDF8"
+                          android:textSize="11sp"
+                          android:textStyle="bold"
+                          android:layout_marginBottom="8dp" />
+
+                      <Button
+                          android:id="@+id/btnLockSeal"
+                          android:layout_width="match_parent"
+                          android:layout_height="46dp"
+                          android:backgroundTint="#16A34A"
+                          android:text="🔒 Encrypt &amp; Lock e-Seal (Origin)"
+                          android:textColor="#FFFFFF"
+                          android:textStyle="bold" />
+
+                      <Button
+                          android:id="@+id/btnVerifySeal"
+                          android:layout_width="match_parent"
+                          android:layout_height="46dp"
+                          android:layout_marginTop="6dp"
+                          android:backgroundTint="#2563EB"
+                          android:text="✅ En-Route Verify (Status: INTACT)"
+                          android:textColor="#FFFFFF"
+                          android:textStyle="bold" />
+
+                      <Button
+                          android:id="@+id/btnTamperAlert"
+                          android:layout_width="match_parent"
+                          android:layout_height="46dp"
+                          android:layout_marginTop="6dp"
+                          android:backgroundTint="#DC2626"
+                          android:text="🚨 Trigger Tamper / Wire Cut Alert"
+                          android:textColor="#FFFFFF"
+                          android:textStyle="bold" />
+
+                      <Button
+                          android:id="@+id/btnMissingAlert"
+                          android:layout_width="match_parent"
+                          android:layout_height="46dp"
+                          android:layout_marginTop="6dp"
+                          android:backgroundTint="#7E22CE"
+                          android:text="⚠️ Report Seal Missing / Unauthorized Access"
+                          android:textColor="#FFFFFF"
+                          android:textStyle="bold" />
+
+                      <Button
+                          android:id="@+id/btnSyncOffline"
+                          android:layout_width="match_parent"
+                          android:layout_height="44dp"
+                          android:layout_marginTop="6dp"
+                          android:backgroundTint="#334155"
+                          android:text="🔄 Sync Buffered Offline Events"
+                          android:textColor="#E2E8F0" />
+                  </LinearLayout>
+
+                  <!-- Live Forensic Audit Console -->
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:background="@drawable/bg_card"
+                      android:orientation="vertical"
+                      android:padding="14dp">
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="LIVE FORENSIC LOG &amp; SHA-256 AUDIT TRAIL"
+                          android:textColor="#4ADE80"
+                          android:textSize="11sp"
+                          android:textStyle="bold"
+                          android:layout_marginBottom="6dp" />
+
+                      <TextView
+                          android:id="@+id/tvStatusLog"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:background="#090E1A"
+                          android:padding="10dp"
+                          android:fontFamily="monospace"
+                          android:text="Terminal Ready. Tap NFC e-Seal on phone back or use controls above."
+                          android:textColor="#4ADE80"
+                          android:textSize="11.5sp" />
+                  </LinearLayout>
+
+              </LinearLayout>
+          </ScrollView>'''
+          with open(os.path.join(res_dir, "layout", "activity_main.xml"), "w", encoding="utf-8") as f:
+              f.write(layout_xml)
+
+          print("Pro UI + Custom Railway App Icon applied successfully!")
+          PYEOF
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -90,7 +449,7 @@ jobs:
         with:
           gradle-version: '8.4'
 
-      - name: Build Native Debug APK
+      - name: Build Native Pro APK
         run: |
           SETTINGS_FILE=$(find . -name "settings.gradle" | head -n 1)
           ANDROID_DIR=$(dirname "$SETTINGS_FILE")
@@ -100,5 +459,5 @@ jobs:
       - name: Upload Downloadable APK
         uses: actions/upload-artifact@v4
         with:
-          name: RPF-eSeal-Scanner-APK
+          name: RPF-eSeal-Scanner-Pro-APK
           path: "**/app/build/outputs/apk/debug/app-debug.apk"
