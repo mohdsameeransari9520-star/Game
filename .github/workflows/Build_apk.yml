@@ -15,7 +15,6 @@ jobs:
         run: |
           ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
           if [ -n "$ZIP_FILE" ]; then
-            echo "Unzipping $ZIP_FILE..."
             unzip -o "$ZIP_FILE" -d ./extracted_project
           fi
 
@@ -29,7 +28,6 @@ jobs:
           REQ_TXT=$(find . -name "requirements.txt" | head -n 1)
           if [ -n "$REQ_TXT" ]; then pip install -r "$REQ_TXT"; fi
           if [ -n "$MAIN_PY" ]; then
-            echo "Found backend at: $MAIN_PY"
             python -m py_compile "$MAIN_PY"
           fi
 
@@ -38,35 +36,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip & Auto-Fix Folder Structure
+      - name: Unzip & Auto-Fix Android Project Config
         run: |
           ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
           if [ -n "$ZIP_FILE" ]; then
-            echo "Found ZIP file: $ZIP_FILE — extracting now..."
             unzip -o "$ZIP_FILE" -d ./extracted_project
           fi
 
           SETTINGS_FILE=$(find . -name "settings.gradle" | head -n 1)
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: settings.gradle still not found! Make sure the .zip file is committed in the repo."
-            ls -la
+            echo "ERROR: settings.gradle not found!"
             exit 1
           fi
 
           ANDROID_DIR=$(dirname "$SETTINGS_FILE")
           echo "Android project located at: $ANDROID_DIR"
 
-          # Fix 1: Move misplaced 'res' folder from java/com/res to src/main/res
+          # Fix 1: Create gradle.properties with AndroidX enabled
+          cat <<EOF > "$ANDROID_DIR/gradle.properties"
+          android.useAndroidX=true
+          android.enableJetifier=true
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          EOF
+
+          # Fix 2: Move misplaced 'res' folder from java/com/res to src/main/res
           MISPLACED_RES=$(find "$ANDROID_DIR" -type d -path "*/java/*/res" | head -n 1)
           if [ -n "$MISPLACED_RES" ]; then
-            echo "Fixing misplaced res directory: $MISPLACED_RES -> $ANDROID_DIR/app/src/main/res"
             mkdir -p "$ANDROID_DIR/app/src/main/res"
             cp -r "$MISPLACED_RES"/* "$ANDROID_DIR/app/src/main/res/"
             rm -rf "$MISPLACED_RES"
           fi
 
-          # Fix 2: Ensure proper Android XML namespace in Manifest and Layout
-          find "$ANDROID_DIR" -name "*.xml" -exec sed -i 's|xmlns:android="http://android.com"|xmlns:android="http://android.com"|g' {} +
+          # Fix 3: Ensure valid Android XML schema URI in Manifest and Layout
+          find "$ANDROID_DIR" -name "*.xml" -exec sed -i 's|http://android.com|http://android.com|g' {} +
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
