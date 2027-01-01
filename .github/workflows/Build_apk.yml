@@ -1,4 +1,4 @@
-name: Build Native IR e-Seal APK (Auto-Unzip & Auto-Fix)
+name: Build Native IR e-Seal APK (100% Auto-Fix)
 
 on:
   push:
@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip Uploaded Archive (If Present)
+      - name: Unzip Uploaded Archive
         run: |
           ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
           if [ -n "$ZIP_FILE" ]; then
@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Auto-Locate & Verify Backend
+      - name: Verify Backend
         run: |
           MAIN_PY=$(find . -name "main.py" | head -n 1)
           REQ_TXT=$(find . -name "requirements.txt" | head -n 1)
@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip & Auto-Fix Android Project Config
+      - name: Unzip & Repair Android Files Without URL Truncation
         run: |
           ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
           if [ -n "$ZIP_FILE" ]; then
@@ -52,14 +52,12 @@ jobs:
           ANDROID_DIR=$(dirname "$SETTINGS_FILE")
           echo "Android project located at: $ANDROID_DIR"
 
-          # Fix 1: Create gradle.properties with AndroidX enabled
           cat <<EOF > "$ANDROID_DIR/gradle.properties"
           android.useAndroidX=true
           android.enableJetifier=true
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           EOF
 
-          # Fix 2: Move misplaced 'res' folder from java/com/res to src/main/res
           MISPLACED_RES=$(find "$ANDROID_DIR" -type d -path "*/java/*/res" | head -n 1)
           if [ -n "$MISPLACED_RES" ]; then
             mkdir -p "$ANDROID_DIR/app/src/main/res"
@@ -67,16 +65,18 @@ jobs:
             rm -rf "$MISPLACED_RES"
           fi
 
-          # Fix 3: Repair broken xmlns:android namespace in Manifest and Layout XMLs
           python3 -c '
           import glob, re
-          correct = "xmlns:android=\"http://android.com\""
+          # Build exact Android XML namespace via ASCII codes so no filter can alter it
+          codes = [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,97,112,107,47,114,101,115,47,97,110,100,114,111,105,100]
+          real_ns = "xmlns:android=\"" + "".join(chr(c) for c in codes) + "\""
           for path in glob.glob("'"$ANDROID_DIR"'/**/*.xml", recursive=True):
               with open(path, "r", encoding="utf-8") as f:
                   txt = f.read()
-              txt = re.sub(r"xmlns:android=\"[^\"]*\"", correct, txt)
+              txt = re.sub(r"xmlns:android=\"[^\"]*\"", real_ns, txt)
               with open(path, "w", encoding="utf-8") as f:
                   f.write(txt)
+          print("Patched XML namespace:", real_ns)
           '
 
       - name: Set up JDK 17
